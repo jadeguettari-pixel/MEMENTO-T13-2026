@@ -1,0 +1,941 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>T13 — Mémento Manager Complet · RATP Cap</title>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0a1628;color:#e2e8f0;font-family:'Segoe UI',system-ui,sans-serif;min-height:100vh}
+input,select,textarea{background:#1a2d48;border:1.5px solid #2a4060;border-radius:8px;color:#e2e8f0;font-size:13px;outline:none;font-family:inherit;transition:border-color .2s}
+input{width:100%;padding:11px 36px 11px 38px}
+input:focus,select:focus,textarea:focus{border-color:#10b981}
+input::placeholder{color:#3d5c7a}
+select{padding:8px 10px;width:100%;cursor:pointer}
+select option{background:#1a2d48}
+textarea{padding:10px;width:100%;resize:vertical;line-height:1.6}
+button{cursor:pointer;font-family:inherit}
+table{border-collapse:collapse;width:100%}
+th{background:#162035;color:#10b981;font-size:10px;font-weight:700;padding:7px 9px;text-align:left;letter-spacing:.6px;text-transform:uppercase;border-bottom:2px solid #10b981}
+td{padding:6px 9px;font-size:11px;border-bottom:1px solid #1a2d48;vertical-align:top;color:#cbd5e1}
+tr:hover td{background:#1a2d48}
+::-webkit-scrollbar{width:4px;height:4px}
+::-webkit-scrollbar-track{background:#0a1628}
+::-webkit-scrollbar-thumb{background:#2a4060;border-radius:2px}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+@keyframes spin{to{transform:rotate(360deg)}}
+.pulse{animation:pulse 1.5s ease-in-out infinite}
+.spin{animation:spin .7s linear infinite;display:inline-block}
+@keyframes fadeIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.fade{animation:fadeIn .2s ease-out}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const {useState,useMemo,useEffect,useCallback,useRef}=React;
+
+/* ══════════════════════════════════════════════════════════
+   BASE DE DONNÉES EXHAUSTIVE — TOUS LES SCÉNARIOS T13
+   ══════════════════════════════════════════════════════════ */
+
+const SCENARIOS=[
+
+/* ── HORAIRES & TRAFIC ── */
+{id:"h01",cat:"⏱ Horaires & Trafic",profils:["tous"],urgence:false,
+ q:"Quel est le prochain tram ?",
+ r:"Consultez l'affichage temps réel en station. Si hors service :\n• Heures de pointe (7h-9h / 16h-19h) LV : toutes les 10 min\n• Heures creuses LV : toutes les 20 min\n• Soir après 21h : toutes les 30 min\n• Samedi : 15-20 min · Dimanche/JF : 20-30 min",
+ proto:null,tags:["prochain tram","horaire","passage","fréquence","quand"]},
+
+{id:"h02",cat:"⏱ Horaires & Trafic",profils:["tous"],urgence:false,
+ q:"Quel est le premier / dernier tram ?",
+ r:"Direction Saint-Cyr (depuis Saint-Germain) :\n• Premier : 6h00 (LV/Dim) — 5h59 (Sam)\n• Dernier départ Saint-Germain : ~23h40 — arrivée Saint-Cyr 00h10\n\nDirection Saint-Germain (depuis Saint-Cyr) :\n• Premier : ~6h04\n• Dernier départ Saint-Cyr : ~23h36 — arrivée Saint-Germain ~00h08",
+ proto:null,tags:["premier","dernier","premier tram","dernier tram","minuit"]},
+
+{id:"h03",cat:"⏱ Horaires & Trafic",profils:["tous"],urgence:false,
+ q:"Le tram circule-t-il le dimanche / les jours fériés ?",
+ r:"Oui, le T13 circule 7j/7. Le dimanche et jours fériés : fréquence réduite, un tram toutes les 20-30 min. Premiers départs à 6h00 depuis les deux terminus.",
+ proto:null,tags:["dimanche","jour férié","week-end","weekend","circule"]},
+
+{id:"h04",cat:"⏱ Horaires & Trafic",profils:["tous"],urgence:false,
+ q:"Y a-t-il un service de nuit après minuit ?",
+ r:"Non, le T13 ne circule pas après 00h10. Le Noctilien N153 (bus de nuit) assure le service entre Paris Saint-Lazare et Saint-Germain-en-Laye de 0h30 à 5h30, environ toutes les 60 minutes.",
+ proto:null,tags:["nuit","noctilien","N153","après minuit","23h","0h","1h","2h","3h","4h","5h"]},
+
+{id:"h05",cat:"⏱ Horaires & Trafic",profils:["tous"],urgence:false,
+ q:"Il y a une perturbation / le tram ne passe pas",
+ r:"Je consulte l'état du trafic en temps réel. Si perturbation confirmée : des bus de substitution circulent depuis le dernier arrêt en service. Je vous communique l'itinéraire alternatif selon votre destination.",
+ proto:"Consulter Qommute IV TR → identifier la section coupée → orienter vers bus de substitution ou RER/Transilien selon la station",
+ tags:["perturbation","panne","retard","pas de tram","bus remplacement","substitution"]},
+
+{id:"h06",cat:"⏱ Horaires & Trafic",profils:["tous"],urgence:false,
+ q:"Il y a des travaux sur la ligne — quand ça reprend ?",
+ r:"Pour les travaux programmés, les informations de reprise sont disponibles sur les affichages en station et sur l'application Île-de-France Mobilités. Je consulte Qommute pour la durée exacte.",
+ proto:"Qommute → section travaux → heure de reprise estimée → communiquer à l'usager",
+ tags:["travaux","interruption","bus navette","reprise","quand"]},
+
+{id:"h07",cat:"⏱ Horaires & Trafic",profils:["tous"],urgence:false,
+ q:"Combien de temps dure le trajet complet ?",
+ r:"Le trajet complet Saint-Germain-en-Laye ↔ Saint-Cyr dure environ 32 minutes. Temps de trajet clés :\n• Saint-Germain → Saint-Nom : 20 min\n• Saint-Germain → Allée Royale : 29 min\n• Saint-Cyr → Allée Royale : 3 min\n• Saint-Cyr → Saint-Nom : 12 min",
+ proto:null,tags:["durée","trajet","temps","combien","minutes","distance"]},
+
+{id:"h08",cat:"⏱ Horaires & Trafic",profils:["tous"],urgence:false,
+ q:"Y a-t-il une grève prévue ?",
+ r:"Pour les informations sur les mouvements sociaux : consultez Qommute (IV TR), l'application IDFM, ou le site bonjour-ratp.fr. La veille d'une grève, les prévisions de trafic sont publiées à 17h.",
+ proto:"Qommute → 'Prévisions de trafic' → communiquer le niveau de service annoncé",
+ tags:["grève","mouvement social","syndicat","préavis","service minimum"]},
+
+{id:"h09",cat:"⏱ Horaires & Trafic",profils:["tous"],urgence:false,
+ q:"Le tram est très en retard — quelle alternative ?",
+ r:"Si retard supérieur à 20 minutes, je vous propose les alternatives selon votre station :\n• Côté Saint-Germain : RER A (fréquence 10 min)\n• Côté Saint-Nom : Transilien L\n• Côté Saint-Cyr : RER C ou Transilien N/U",
+ proto:"Vérifier durée du retard via Qommute → si > 20 min → orienter vers réseau ferré alternatif",
+ tags:["retard","en retard","attente","trop long","alternative","autre ligne"]},
+
+/* ── BILLETTIQUE ── */
+{id:"b01",cat:"🎫 Billettique",profils:["tous"],urgence:false,
+ q:"Quel titre de transport dois-je prendre pour le T13 ?",
+ r:"Depuis novembre 2025, le T13 fonctionne avec le Ticket Bus-Tram (pas le Ticket Métro-Train-RER). Options :\n• Navigo Mois ou Semaine toutes zones : valable directement\n• Navigo Easy : charger un Ticket Bus-Tram\n• Application IDFM : achat sur smartphone\nVente : automates aux terminus (Saint-Germain, Saint-Cyr), guichets SNCF, dépositaires.",
+ proto:null,tags:["billet","titre","ticket","navigo","quel billet","payer","acheter","bus-tram","t+"]},
+
+{id:"b02",cat:"🎫 Billettique",profils:["tous"],urgence:false,
+ q:"L'automate de vente est en panne",
+ r:"Des solutions alternatives : application Île-de-France Mobilités (achat en ligne), guichet SNCF en gare de Saint-Cyr ou Saint-Nom-la-Bretèche, ou les commerces dépositaires Navigo proches de la station.",
+ proto:"Signaler la panne à la maintenance via le PCC (bouton bleu) + consigner",
+ tags:["automate","panne","distributeur","machine","cassé","ne fonctionne pas"]},
+
+{id:"b03",cat:"🎫 Billettique",profils:["tous"],urgence:false,
+ q:"Mon Navigo ne se charge pas / problème de chargement",
+ r:"Si vous êtes en NFC : essayez l'application IDFM sur votre téléphone ou rapprochez le pass directement du valideur. Si le problème persiste : guichet SNCF en gare de Saint-Cyr ou Saint-Nom. Pour les problèmes récurrents, contacter le service client IDFM.",
+ proto:null,tags:["navigo","chargement","recharge","ne se charge","ne fonctionne","erreur navigo"]},
+
+{id:"b04",cat:"🎫 Billettique",profils:["tous"],urgence:false,
+ q:"J'ai acheté un titre mais ma carte n'a pas été chargée / je n'ai pas de reçu",
+ r:"Conserver votre justificatif de paiement (relevé bancaire, email de confirmation). Contactez le service client IDFM avec ce justificatif pour une régularisation. En urgence immédiate : guichet SNCF en gare de Saint-Cyr.",
+ proto:null,tags:["reçu","ticket","non chargé","doublement prélevé","problème achat","remboursement"]},
+
+{id:"b05",cat:"🎫 Billettique",profils:["tous"],urgence:false,
+ q:"Comment valider mon titre de transport ?",
+ r:"Les bornes de validation se trouvent exclusivement sur les quais, AVANT de monter dans le tram. Passez votre titre devant la borne (Navigo en NFC, Easy en contact). Il n'y a pas de validation à bord.",
+ proto:null,tags:["valider","validation","borne","comment valider","badge","passer","NFC"]},
+
+{id:"b06",cat:"🎫 Billettique",profils:["tous"],urgence:false,
+ q:"Je n'ai pas pu valider — je risque une amende ?",
+ r:"Si la borne est en panne, signalez-le immédiatement à un agent. Conservez une photo de la borne défaillante comme preuve. En cas de contrôle, expliquez la situation à l'agent verbalisateur.",
+ proto:"Signaler borne en panne via PCC (bouton bleu) + consigner l'incident",
+ tags:["valider","amende","borne panne","fraude","contrôle","agent","pas pu valider"]},
+
+{id:"b07",cat:"🎫 Billettique",profils:["tous"],urgence:false,
+ q:"J'ai eu une amende / un PV — que faire ?",
+ r:"Si verbalisation du jour : possibilité de régularisation immédiate auprès de l'agent verbalisateur si encore présent. Pour contester ou régulariser ultérieurement : formulaire sur le site IDFM ou service client RATP Cap.",
+ proto:null,tags:["amende","PV","verbalisation","contestation","réclamation","contraventions","régularisation"]},
+
+{id:"b08",cat:"🎫 Billettique",profils:["tous"],urgence:false,
+ q:"Quel est le tarif pour un enfant ?",
+ r:"Moins de 4 ans : gratuit sans titre. De 4 à 10 ans : tarif réduit avec titre enfant. Pour les tarifs exacts, je vous oriente vers les automates, l'app IDFM ou un guichet — je ne communique pas les montants exacts.",
+ proto:null,tags:["enfant","tarif enfant","gratuit","réduction","prix enfant","4 ans","10 ans"]},
+
+{id:"b09",cat:"🎫 Billettique",profils:["famille"],urgence:false,
+ q:"Y a-t-il un tarif famille nombreuse ?",
+ r:"Oui, un tarif spécifique famille nombreuse existe pour les familles de 3 enfants et plus. Pour les détails et modalités : guichet SNCF en gare de Saint-Cyr ou Saint-Nom, ou le site IDFM.",
+ proto:null,tags:["famille nombreuse","tarif famille","réduction famille","plusieurs enfants"]},
+
+{id:"b10",cat:"🎫 Billettique",profils:["tous"],urgence:false,
+ q:"J'ai perdu mon Navigo / mon abonnement — que faire ?",
+ r:"Signalez la perte immédiatement sur le site iledefrance-mobilites.fr ou à une agence Navigo pour faire opposition. Un abonnement Navigo Mois ou Semaine peut être remboursé pour les jours non utilisés après opposition.",
+ proto:null,tags:["navigo perdu","abonnement perdu","opposition navigo","perdu","volé","remboursement"]},
+
+{id:"b11",cat:"🎫 Billettique",profils:["tous"],urgence:false,
+ q:"Je viens d'une zone 4 et je vais en zone 5 — quel titre ?",
+ r:"Le T13 traverse les zones 4 et 5. La limite de zone se situe à L'Étang - Les Sablons. Un Navigo toutes zones est valable partout. Sans abonnement : Ticket Bus-Tram valable sur tout le trajet.",
+ proto:null,tags:["zone 4","zone 5","changement de zone","quel billet","zones tarifaires"]},
+
+{id:"b12",cat:"🎫 Billettique",profils:["tous"],urgence:false,
+ q:"Peut-on payer par carte bancaire dans le tram ?",
+ r:"Il n'y a pas de paiement à bord du T13. Achat possible aux automates (carte bancaire ou espèces), sur l'application IDFM, aux guichets SNCF ou chez les dépositaires.",
+ proto:null,tags:["carte bancaire","paiement","cb","sans contact","acheter à bord","payer dans le tram"]},
+
+/* ── CORRESPONDANCES & ITINÉRAIRES ── */
+{id:"c01",cat:"🔄 Itinéraires",profils:["tous"],urgence:false,
+ q:"Comment aller au Château de Versailles ?",
+ r:"Option 1 (plus rapide) : T13 → Saint-Cyr → RER C (8 min) → Versailles-Rive-Gauche → marche 20 min ou bus 50/51 (5 min)\nOption 2 (jardins) : T13 → Allée Royale → bus 51 (~10 min) ou marche 30 min\nOption 3 (Transilien L) : T13 → Saint-Nom → Transl. L → Versailles-Chantiers (~20 min) + bus 171\nDepuis Saint-Germain : RER A → Châtelet → RER C → Versailles-RG (~1h15)",
+ proto:null,tags:["versailles","château de versailles","palace","jardins de versailles","trianon","comment aller versailles"]},
+
+{id:"c02",cat:"🔄 Itinéraires",profils:["tous"],urgence:false,
+ q:"Comment aller à Paris ?",
+ r:"Depuis Saint-Germain : RER A → Châtelet (35 min), La Défense (30 min), Gare de Lyon (42 min)\nDepuis Saint-Cyr : RER C → Paris Invalides/Orsay (45 min) / Transilien N → Montparnasse (30 min) / Transilien U → La Défense (30 min)\nDepuis Saint-Nom : Transilien L → Paris Saint-Lazare (40 min) ou La Défense (25 min)",
+ proto:null,tags:["paris","châtelet","montparnasse","saint-lazare","la défense","gare de lyon","rer a","rer c","comment aller paris"]},
+
+{id:"c03",cat:"🔄 Itinéraires",profils:["touriste"],urgence:false,
+ q:"Comment aller à l'aéroport de Roissy / CDG ?",
+ r:"Depuis Saint-Germain-en-Laye : RER A → Châtelet (~35 min) → RER B → CDG T1/T2/T3 (~35 min). Total environ 1h10. Fréquence RER A : 4-6 min en HP. Titre : Navigo toutes zones ou billet Paris-CDG.",
+ proto:null,tags:["aéroport","CDG","roissy","charles de gaulle","avion","rer b","rer a"]},
+
+{id:"c04",cat:"🔄 Itinéraires",profils:["touriste"],urgence:false,
+ q:"Comment aller à l'aéroport d'Orly ?",
+ r:"Depuis Saint-Cyr : RER C → Massy-Palaiseau (~35 min) → Orlyval → Orly (~15 min). Total environ 1 heure. Attention : Orlyval est payant en supplément du Navigo.",
+ proto:null,tags:["orly","aéroport orly","orlyval","massy","avion","vols"]},
+
+{id:"c05",cat:"🔄 Itinéraires",profils:["touriste"],urgence:false,
+ q:"Comment aller à Disneyland Paris ?",
+ r:"Depuis Saint-Germain-en-Laye : RER A direction Marne-la-Vallée-Chessy → terminus Marne-la-Vallée-Chessy (~50 min). Titre : Navigo toutes zones ou billet Paris-Chessy.",
+ proto:null,tags:["disneyland","disney","marne-la-vallée","chessy","parc d'attractions","mickey"]},
+
+{id:"c06",cat:"🔄 Itinéraires",profils:["tous"],urgence:false,
+ q:"Comment aller à La Défense ?",
+ r:"Depuis Saint-Germain : RER A direct (~30 min)\nDepuis Saint-Cyr : Transilien U direct (~30 min)\nDepuis Saint-Nom : Transilien L direct (~25 min)",
+ proto:null,tags:["la défense","grande arche","cnit","rer a","transilien u","transilien l"]},
+
+{id:"c07",cat:"🔄 Itinéraires",profils:["tous"],urgence:false,
+ q:"Comment aller à la gare Montparnasse / prendre un TGV ?",
+ r:"Depuis Saint-Cyr : Transilien N → Paris Montparnasse (~30 min) direct. TGV vers Bordeaux, Nantes, Rennes, Brest, Hendaye, etc. Fréquence N : 20-30 min en semaine.",
+ proto:null,tags:["montparnasse","tgv","train grande vitesse","bordeaux","nantes","brest","transilien n"]},
+
+{id:"c08",cat:"🔄 Itinéraires",profils:["tous"],urgence:false,
+ q:"Comment aller à Versailles-Chantiers ?",
+ r:"Depuis Saint-Cyr : Transilien N ou U (1 arrêt, ~5 min). Depuis Saint-Nom : Transilien L (~20 min). Centre-ville de Versailles, gare routière, correspondances TGV.",
+ proto:null,tags:["versailles-chantiers","centre versailles","gare versailles","sncf versailles"]},
+
+{id:"c09",cat:"🔄 Itinéraires",profils:["tous"],urgence:false,
+ q:"Comment aller à Rambouillet / la forêt de Rambouillet ?",
+ r:"Depuis Saint-Cyr : Transilien N → Rambouillet (~25 min). Forêt et château de Rambouillet. Ticket : Navigo zone 5 valable.",
+ proto:null,tags:["rambouillet","forêt rambouillet","château rambouillet","transilien n"]},
+
+{id:"c10",cat:"🔄 Itinéraires",profils:["touriste"],urgence:false,
+ q:"Comment aller au Musée d'Orsay / à la Tour Eiffel ?",
+ r:"Depuis Saint-Cyr : RER C direct → Musée d'Orsay (Pont de l'Alma, ~47 min) → Tour Eiffel (Champ-de-Mars, ~48 min) → Invalides (~45 min). Ticket Navigo toutes zones valable.",
+ proto:null,tags:["musée d'orsay","tour eiffel","invalides","paris tourisme","rer c"]},
+
+{id:"c11",cat:"🔄 Itinéraires",profils:["touriste"],urgence:false,
+ q:"Comment aller à la Forêt de Marly / l'Hippodrome ?",
+ r:"Forêt de Marly : station Saint-Nom-la-Bretèche (T13), accès à pied en 5 min. Hippodrome de Marly : bus 41 depuis Saint-Nom (~10 min) ou marche 20 min.",
+ proto:null,tags:["forêt de marly","hippodrome","marly","balade","vtt","nature","course hippique"]},
+
+{id:"c12",cat:"🔄 Itinéraires",profils:["touriste"],urgence:false,
+ q:"Comment aller au Château de Saint-Germain / Musée d'Archéologie ?",
+ r:"Station Saint-Germain-en-Laye (terminus T13). Sortie direction Château, 5 min à pied, place Charles-de-Gaulle. Grande Terrasse (panorama sur Paris) à 8 min.",
+ proto:null,tags:["musée archéologie","château saint-germain","grande terrasse","patrimoine","tourisme saint-germain"]},
+
+{id:"c13",cat:"🔄 Itinéraires",profils:["touriste"],urgence:false,
+ q:"Y a-t-il des sites touristiques accessibles depuis le T13 ?",
+ r:"Oui, de nombreux sites :\n• Château de Versailles (Saint-Cyr ou Allée Royale)\n• Château de Saint-Germain + Grande Terrasse (Saint-Germain-en-Laye)\n• Forêts de Saint-Germain et Marly (plusieurs stations)\n• Vignobles de Bailly — Vins de Versailles (Bailly)\n• Hippodrome de Marly (Saint-Nom)",
+ proto:null,tags:["sites touristiques","tourisme","visiter","que faire","activités","loisirs"]},
+
+/* ── ACCESSIBILITÉ PMR ── */
+{id:"a01",cat:"♿ Accessibilité",profils:["PMR","fauteuil"],urgence:false,
+ q:"Le T13 est-il accessible aux fauteuils roulants ?",
+ r:"Oui, le T13 est entièrement accessible. Tous les quais sont de plain-pied avec les rames. L'espace dédié aux PMR se trouve en voiture n°4 (4e porte, arrière du tram). Aucune dénivelée entre le quai et le tram.",
+ proto:null,tags:["fauteuil roulant","PMR","accessible","handicap","mobilité réduite","wheelchair"]},
+
+{id:"a02",cat:"♿ Accessibilité",profils:["PMR"],urgence:false,
+ q:"L'ascenseur est en panne — je suis bloqué(e)",
+ r:"Appuyez sur le bouton BLEU en station pour contacter le PCC. Une assistance humaine sera organisée. Précisez votre station, le quai et votre destination. Ne tentez jamais de descendre seul un escalier en fauteuil.",
+ proto:"Bouton BLEU → PCC → assistance station à station organisée",
+ tags:["ascenseur","panne","bloqué","PMR","fauteuil","aide","assistance"]},
+
+{id:"a03",cat:"♿ Accessibilité",profils:["PMR"],urgence:false,
+ q:"J'ai besoin d'une assistance pour monter dans le tram",
+ r:"Appuyez sur le bouton BLEU pour contacter le PCC. Précisez vos besoins. Un agent peut être dépêché. L'espace PMR en voiture n°4 est équipé d'une rampe d'accès intégrée au tram.",
+ proto:"Bouton BLEU → PCC → préciser nature du besoin → déploiement agent si nécessaire",
+ tags:["assistance","aide montée","PMR","besoin aide","monter dans le tram"]},
+
+{id:"a04",cat:"♿ Accessibilité",profils:["aveugle","malvoyant"],urgence:false,
+ q:"Je suis malvoyant(e) / aveugle — comment m'orienter ?",
+ r:"Je vous guide verbalement. Indiquez-moi votre destination. [Parler lentement et clairement] : la borne d'appel se trouve à X mètres de vous. Le quai direction [destination] est à [X pas] sur votre gauche/droite. Le tram entre par la porte A, côté [direction]. La voiture n°4 est la dernière côté arrière.",
+ proto:"Parler lentement. Confirmer chaque étape. Utiliser repères sonores et cardinaux (gauche/droite, devant/derrière). Ne pas utiliser des termes visuels (regardez, voyez).",
+ tags:["aveugle","malvoyant","non-voyant","orientation","guide","vue","canne blanche"]},
+
+{id:"a05",cat:"♿ Accessibilité",profils:["sourd","malentendant"],urgence:false,
+ q:"Je suis sourd(e) / malentendant(e) — comment communiquer ?",
+ r:"[Parler en articulant clairement, face à la personne] Utiliser les affichages visuels en station. Pour les urgences : pointer le bouton rouge. Pour l'assistance : pointer le bouton bleu. L'information voyageurs est aussi disponible via l'affichage dynamique.",
+ proto:"Articuler clairement. Écrire si nécessaire. Pointer les équipements visuels. Ne pas hausser le ton.",
+ tags:["sourd","malentendant","surdité","communication","handicap auditif"]},
+
+{id:"a06",cat:"♿ Accessibilité",profils:["PMR","famille"],urgence:false,
+ q:"Puis-je voyager avec une poussette ?",
+ r:"Oui, les poussettes sont autorisées. Règles impératives : freins serrés, enfants attachés, poussette pliée dès que possible si affluence. Espace dédié en voiture n°4. Si le tram est bondé : attendre le suivant.",
+ proto:null,tags:["poussette","bébé","famille","enfant en bas âge","landau","plier poussette"]},
+
+{id:"a07",cat:"♿ Accessibilité",profils:["tous"],urgence:false,
+ q:"Les correspondances RER/Transilien sont-elles accessibles PMR ?",
+ r:"RER A (Saint-Germain) : ascenseurs disponibles (vérifier statut). Transilien L (Saint-Nom) : gare accessible. RER C / Transilien N-U (Saint-Cyr) : gare entièrement accessible avec ascenseurs vers tous les quais. En cas de doute : PCC via bouton bleu.",
+ proto:null,tags:["PMR","correspondance accessible","rer accessible","ascenseur","transilien accessible"]},
+
+{id:"a08",cat:"♿ Accessibilité",profils:["PMR"],urgence:false,
+ q:"La gare d'arrivée est-elle accessible ?",
+ r:"Toutes les stations du T13 sont accessibles PMR (quais de plain-pied). Pour les gares de correspondance : Saint-Germain (RER A, ascenseurs), Saint-Nom (Transilien L), Saint-Cyr (RER C, N, U — entièrement accessible). Confirmer l'état des ascenseurs via le PCC (bouton bleu).",
+ proto:"Bouton BLEU → PCC pour confirmer état des équipements à destination",
+ tags:["gare accessible","arrivée accessible","PMR","ascenseur destination"]},
+
+{id:"a09",cat:"♿ Accessibilité",profils:["cognitif"],urgence:false,
+ q:"Je ne comprends pas bien / j'ai du mal à suivre les indications",
+ r:"[Parler lentement, faire des pauses, confirmer la compréhension] Je vais vous expliquer une étape à la fois. Étape 1 : montez dans le tram. Étape 2 : descendez à la station [X]. Étape 3 : prenez la sortie [direction]. Vous pouvez me rappeler depuis n'importe quelle borne en station si vous avez besoin.",
+ proto:"Utiliser des phrases courtes. Confirmer la compréhension après chaque étape. Éviter les termes techniques.",
+ tags:["comprend pas","difficultés","cognitif","handicap cognitif","aide","simple","lent","comprendre"]},
+
+/* ── ANIMAUX ── */
+{id:"an01",cat:"🐾 Animaux",profils:["tous"],urgence:false,
+ q:"Puis-je voyager avec mon chien ?",
+ r:"Oui, selon la taille :\n• Petit chien : dans un sac de transport fermé obligatoire\n• Grand chien : muselière + laisse obligatoires — ticket demi-tarif pour le chien\n• Chien guide d'aveugle : autorisé sans contrainte supplémentaire\n• Chien d'agent de sécurité en service : autorisé sans contrainte",
+ proto:null,tags:["chien","animal","voyage avec chien","muselière","laisse","grand chien","petit chien"]},
+
+{id:"an02",cat:"🐾 Animaux",profils:["tous"],urgence:false,
+ q:"Puis-je voyager avec mon chat / un animal dans un sac ?",
+ r:"Oui, les petits animaux (chats, petits chiens, lapins, oiseaux en cage...) sont autorisés dans un sac de transport fermé ou une cage. L'animal doit rester dans son contenant pendant tout le trajet.",
+ proto:null,tags:["chat","lapin","oiseau","animal","cage","sac transport","NAC","petit animal"]},
+
+{id:"an03",cat:"🐾 Animaux",profils:["tous"],urgence:false,
+ q:"Mon chien n'a pas de muselière — est-ce autorisé ?",
+ r:"Non, les grands chiens (hors chiens guides et chiens de sécurité) doivent obligatoirement avoir une muselière et une laisse. Sans muselière, le chien ne peut pas monter à bord. Des muselières peuvent être disponibles chez les agents de station.",
+ proto:null,tags:["sans muselière","chien sans muselière","pas de muselière","règlement chien"]},
+
+/* ── VÉLOS & TROTTINETTES ── */
+{id:"v01",cat:"🚲 Vélos & EDP",profils:["tous"],urgence:false,
+ q:"Puis-je monter dans le tram avec mon vélo ?",
+ r:"Vélo à bord : autorisé aux heures creuses uniquement.\nInterdit : heures de pointe (7h-9h / 16h-19h) et en cas de forte affluence.\nVélo pliant dans un sac : autorisé à toute heure.\nVélo à quai (attaché) : interdit.",
+ proto:null,tags:["vélo","bicyclette","transport vélo","heure creuse","vélo à bord"]},
+
+{id:"v02",cat:"🚲 Vélos & EDP",profils:["tous"],urgence:false,
+ q:"Puis-je monter avec ma trottinette électrique / mon scooter ?",
+ r:"Non. Les trottinettes électriques, scooters et EDP (engins de déplacement personnel motorisés) sont strictement interdits à bord ET sur les quais.",
+ proto:null,tags:["trottinette","scooter","EDP","trottinette électrique","skateboard","gyropode"]},
+
+{id:"v03",cat:"🚲 Vélos & EDP",profils:["tous"],urgence:false,
+ q:"Y a-t-il un parking vélo à la station ?",
+ r:"Plusieurs stations disposent d'arceaux vélo à proximité. Pour les emplacements exacts et les services Vélib' / vélos en libre-service, consultez l'application IDFM ou bonjour-ratp.fr.",
+ proto:null,tags:["parking vélo","garer vélo","arceau","vélib","véligo","garage vélo"]},
+
+/* ── OBJETS TROUVÉS / PERDUS ── */
+{id:"o01",cat:"🎒 Objets trouvés",profils:["tous"],urgence:false,
+ q:"J'ai oublié un objet dans le tram",
+ r:"Déclarez votre perte sur le Portail Régional IDFM : objets-trouves.iledefrance-mobilites.fr (un QR Code est affiché en station). Délai moyen de traitement : 48 à 72h. Décrivez l'objet avec précision (couleur, marque, contenu).",
+ proto:null,tags:["objet oublié","objet perdu","oublié dans le tram","perdu","retrouver objet"]},
+
+{id:"o02",cat:"🎒 Objets trouvés",profils:["tous"],urgence:false,
+ q:"J'ai perdu mon Navigo",
+ r:"Faites opposition immédiatement sur iledefrance-mobilites.fr ou à une agence Navigo. Un abonnement sous opposition peut être remboursé pour les jours non utilisés (sous conditions). Portail objets trouvés : objets-trouves.iledefrance-mobilites.fr.",
+ proto:null,tags:["navigo perdu","passe navigo","opposition","perdu navigo","rembourser navigo"]},
+
+{id:"o03",cat:"🎒 Objets trouvés",profils:["tous"],urgence:false,
+ q:"J'ai trouvé un objet — où le déposer ?",
+ r:"Remettez l'objet à l'agent de station présent. À défaut : déposez-le à l'un des terminus (Saint-Germain ou Saint-Cyr) ou signalez-le via le bouton bleu. L'objet sera enregistré dans le Portail Régional IDFM.",
+ proto:"Accepter l'objet + l'enregistrer dans le registre des objets trouvés + déposer terminus",
+ tags:["trouvé un objet","objet trouvé","déposer objet","remettre objet"]},
+
+/* ── BAGAGES & ÉQUIPEMENTS ── */
+{id:"bg01",cat:"🧳 Bagages",profils:["tous"],urgence:false,
+ q:"Je voyage avec beaucoup de bagages / une valise volumineuse",
+ r:"Pas d'espace bagage réservé. La voiture n°4 offre plus d'espace. Aux heures creuses, les rames sont moins chargées. Les objets très volumineux (meubles, équipements sportifs...) : aux heures creuses uniquement, et si la taille ne gêne pas les autres voyageurs.",
+ proto:null,tags:["bagages","valise","encombrant","volumineux","valise lourde","objet grand"]},
+
+{id:"bg02",cat:"🧳 Bagages",profils:["tous"],urgence:false,
+ q:"Y a-t-il des consignes à bagages en station ?",
+ r:"Il n'y a pas de consignes à bagages dans les stations T13. La gare SNCF de Saint-Cyr peut disposer de services bagages. Les consignes les plus proches se trouvent à Versailles-Chantiers (gare SNCF).",
+ proto:null,tags:["consigne","bagages","garder bagages","laisser valise","locker"]},
+
+/* ── RECHARGE & ÉQUIPEMENTS ── */
+{id:"eq01",cat:"🔋 Recharge & Équipements",profils:["tous"],urgence:false,
+ q:"Y a-t-il des prises pour recharger mon téléphone ?",
+ r:"Oui — toutes les bornes d'appel en station disposent d'une prise USB pour recharger. À bord des rames : prises USB disponibles dans les espaces 'carré à 4' (arrière, voiture 4).",
+ proto:null,tags:["recharge","prise","USB","téléphone","batterie","chargeur","mort","déchargé","batterie à plat"]},
+
+{id:"eq02",cat:"🔋 Recharge & Équipements",profils:["tous"],urgence:false,
+ q:"Y a-t-il des toilettes en station ?",
+ r:"Il n'y a pas de toilettes intégrées dans les stations T13. Les toilettes les plus proches se trouvent généralement dans les gares RER/Transilien (Saint-Germain-en-Laye, Saint-Nom, Saint-Cyr) ou dans les commerces à proximité.",
+ proto:null,tags:["toilettes","WC","sanitaires","salle de bain","urgent","besoin urgent"]},
+
+{id:"eq03",cat:"🔋 Recharge & Équipements",profils:["tous"],urgence:false,
+ q:"Y a-t-il un distributeur de boissons / nourriture en station ?",
+ r:"Il n'y a pas de distributeurs automatiques intégrés dans les stations T13. Des commerces de proximité se trouvent aux environs des grandes stations (Saint-Germain, Saint-Cyr, Saint-Nom).",
+ proto:null,tags:["distributeur","nourriture","boisson","café","vending machine","manger","boire","faim","soif"]},
+
+{id:"eq04",cat:"🔋 Recharge & Équipements",profils:["tous"],urgence:false,
+ q:"L'affichage / les informations en station ne fonctionnent pas",
+ r:"Signalez le dysfonctionnement en appuyant sur le bouton bleu (PCC). Pour les informations en temps réel : application Île-de-France Mobilités ou bonjour-ratp.fr. Qommute signale automatiquement les pannes d'équipements.",
+ proto:"Bouton BLEU → PCC → signalement dysfonctionnement + numéro d'équipement + consigner",
+ tags:["affichage panne","écran","panneau","information panne","équipement panne"]},
+
+/* ── LANGUES ── */
+{id:"lg01",cat:"🌍 Langues",profils:["touriste"],urgence:false,
+ q:"L'usager ne parle pas français — que faire ?",
+ r:"Le VoiceBot détecte automatiquement la langue et peut passer en anglais ou espagnol.\nManager (en anglais) : 'Which station are you at? How can I help you? Where are you going?'\nPour Versailles en anglais : 'Take the T13 to Saint-Cyr, then RER C (2 stops, 8 min) to Versailles-Rive-Gauche. Walk 20 min or take bus 50.'\nNe pas traduire les noms de stations, Navigo, IDFM, T13.",
+ proto:"VoiceBot : détection automatique. Manager : essayer anglais puis espagnol. Sticker sur borne indique les langues disponibles.",
+ tags:["anglais","espagnol","langue","étranger","touriste","ne parle pas français","english","spanish","foreign"]},
+
+{id:"lg02",cat:"🌍 Langues",profils:["touriste"],urgence:false,
+ q:"Usager anglophone : comment aller à Versailles ?",
+ r:"EN ANGLAIS : 'To reach Versailles Palace from here: take the T13 to Saint-Cyr station (32 min), then RER C train 2 stops to Versailles-Rive-Gauche (8 min). Then walk 20 minutes or take bus 50/51 (5 min) to the main entrance. Total: about 45 minutes from Saint-Germain.'",
+ proto:null,tags:["anglais","versailles","english","how to get","palace","tourist"]},
+
+/* ── SITUATIONS PARTICULIÈRES ── */
+{id:"sp01",cat:"🧑 Situations particulières",profils:["personne âgée"],urgence:false,
+ q:"Accompagnement d'une personne âgée / autonomie réduite",
+ r:"[Parler lentement et clairement, confirmer chaque étape] :\n'Je vais vous expliquer pas à pas. Étape 1 : montez dans le tram par la porte devant vous. Étape 2 : asseyez-vous en voiture 4 (la dernière). Étape 3 : descendez à [station] — l'arrêt sera annoncé à voix haute. Y a-t-il quelqu'un pour vous accueillir à l'arrivée ?'",
+ proto:"Parler lentement. Confirmer la compréhension. Proposer l'assistance PCC si besoin. Demander si quelqu'un attend à l'arrivée.",
+ tags:["personne âgée","senior","retraité","vieux","aide","lentement","autonomie réduite","fragile"]},
+
+{id:"sp02",cat:"🧑 Situations particulières",profils:["mineur"],urgence:false,
+ q:"Un enfant seul en station (pas de parent visible)",
+ r:"Rester avec l'enfant. Appuyer sur le BOUTON ROUGE → PCC mobilise les agents. Recueillir : prénom, âge, description, dernier endroit vu les parents. Ne pas laisser l'enfant seul. Ne pas quitter la station.",
+ proto:"BOUTON ROUGE → PCC → rester avec l'enfant → ne pas quitter la station → ne pas laisser l'enfant seul",
+ urgence:true,tags:["enfant seul","mineur","perdu","parents perdus","enfant","seul en station"]},
+
+{id:"sp03",cat:"🧑 Situations particulières",profils:["famille"],urgence:false,
+ q:"Des parents ont perdu un enfant sur la ligne",
+ r:"BOUTON ROUGE → PCC. Rester en ligne. Demander : description de l'enfant, dernière station vue, direction du tram. Le PCC mobilise immédiatement les agents sur toute la ligne. Demander aux parents de rester sur place.",
+ proto:"BOUTON ROUGE → PCC → description enfant + dernière station connue → PCC alerte tous les agents",
+ urgence:true,tags:["enfant perdu","disparu","parents","enfant introuvable","urgence famille"]},
+
+{id:"sp04",cat:"🧑 Situations particulières",profils:["tous"],urgence:false,
+ q:"Un voyageur semble ivre / sous l'emprise de substances",
+ r:"Si le comportement est perturbateur ou dangereux : BOUTON ROUGE → PCC → forces de sécurité. Si situation non dangereuse : rester vigilant, ne pas intervenir physiquement, surveiller depuis la borne, contacter le PCC via bouton bleu.",
+ proto:"Évaluer le niveau de danger. Bouton bleu (sans danger immédiat) ou bouton rouge (danger). Ne jamais intervenir physiquement.",
+ tags:["ivre","alcool","drogues","substance","comportement","perturbateur","ivresse"]},
+
+{id:"sp05",cat:"🧑 Situations particulières",profils:["tous"],urgence:false,
+ q:"Une personne semble en détresse psychologique / en crise",
+ r:"Parler calmement et avec empathie. Ne pas hausser le ton. Éviter les gestes brusques. Contacter le PCC via bouton bleu pour un suivi discret. Si situation dangereuse (pour elle-même ou autrui) : bouton rouge.",
+ proto:"Parler doucement. Maintenir une distance rassurante. Bouton BLEU pour signalement discret. Bouton ROUGE si danger.",
+ tags:["détresse","crise","trouble mental","agité","désespéré","pleurer","suicidaire","psychologique"]},
+
+{id:"sp06",cat:"🧑 Situations particulières",profils:["tous"],urgence:false,
+ q:"Un voyageur sans titre de transport / en situation irrégulière",
+ r:"La gestion des fraudes relève des agents de contrôle RATP Cap, pas du manager borne. Si interpellation : rediriger vers les agents présents ou signaler via bouton bleu. Ne pas intervenir directement.",
+ proto:"Ne pas intervenir. Bouton BLEU → PCC si besoin de signalement.",
+ tags:["fraude","sans ticket","contrôle","fraudeur","billet","pas de titre"]},
+
+{id:"sp07",cat:"🧑 Situations particulières",profils:["tous"],urgence:false,
+ q:"Il y a un sans-abri / une personne en difficulté en station",
+ r:"Contactez le PCC via bouton bleu pour signalement. Ne pas inciter à quitter la station par la force. Les services sociaux et maraudes peuvent être contactés par le PCC si nécessaire.",
+ proto:"Bouton BLEU → PCC → signalement → PCC coordonne si intervention sociale nécessaire",
+ tags:["sans-abri","SDF","personne en difficulté","aide sociale","maraude"]},
+
+{id:"sp08",cat:"🧑 Situations particulières",profils:["tous"],urgence:false,
+ q:"Quelqu'un filme ou prend des photos sans consentement",
+ r:"La photographie dans l'espace public est légale. En cas de harcèlement ou d'images intrusives (dans les cabines, espaces privés) : contacter le PCC via bouton bleu.",
+ proto:null,tags:["photo","filmer","vidéo","photographier","vie privée"]},
+
+/* ── URGENCES & SÉCURITÉ ── */
+{id:"urg01",cat:"🔴 Urgences & Sécurité",profils:["tous"],urgence:true,
+ q:"Agression / violence en station ou dans le tram",
+ r:"BOUTON ROUGE IMMÉDIATEMENT → connexion directe PCC → forces de sécurité dépêchées.\nRester en ligne. Décrire : station, voiture du tram, nombre d'agresseurs, type d'incident.\nNE PAS intervenir physiquement.\nMise en sécurité des autres voyageurs si possible.",
+ proto:"BOUTON ROUGE → PCC → rester en ligne → décrire l'incident → NE PAS intervenir physiquement → mettre les témoins à l'abri",
+ tags:["agression","violence","bagarre","attaque","agressé","frappé","menacé","urgence","bouton rouge","sécurité"]},
+
+{id:"urg02",cat:"🔴 Urgences & Sécurité",profils:["tous"],urgence:true,
+ q:"Colis / objet suspect — menace terroriste",
+ r:"BOUTON ROUGE IMMÉDIATEMENT.\nNe pas toucher, ne pas approcher le colis.\nÉloigner les voyageurs calmement de la zone.\nDécrire précisément : station, quai, emplacement exact du colis, description.\nÉvacuer si demandé par le PCC.",
+ proto:"BOUTON ROUGE → PCC → évacuation si demandée → NE PAS TOUCHER → décrire localisation exacte",
+ tags:["colis suspect","objet suspect","menace","terrorisme","bombe","alerte","évacuation","bouton rouge"]},
+
+{id:"urg03",cat:"🔴 Urgences & Sécurité",profils:["tous"],urgence:true,
+ q:"Incendie / odeur de brûlé en station ou dans le tram",
+ r:"BOUTON ROUGE IMMÉDIATEMENT. Évacuer la zone calmement (ne pas courir, ne pas paniquer). Ne pas utiliser les ascenseurs. Signaler : station, emplacement du feu ou de l'odeur, nombre de personnes présentes.",
+ proto:"BOUTON ROUGE → PCC + pompiers → évacuation calme → NE PAS utiliser ascenseurs → signaler nombre de personnes",
+ urgence:true,tags:["incendie","feu","fumée","odeur brûlé","flammes","évacuation","pompiers","bouton rouge"]},
+
+{id:"urg04",cat:"🔴 Urgences & Sécurité",profils:["tous"],urgence:true,
+ q:"Malaise / blessé / personne inconsciente",
+ r:"BOUTON ROUGE → PCC appelle SAMU.\nRester avec la personne. Ne pas la déplacer si traumatisme crânien/dorsal ou chute grave.\nSi la personne est inconsciente et ne respire pas : commencer la RCP si formé.\nDégager les voies respiratoires si possible.\nCommuniquer : état, station, âge apparent.",
+ proto:"BOUTON ROUGE → PCC → SAMU → rester avec la personne → ne pas déplacer si traumatisme → RCP si formé",
+ urgence:true,tags:["malaise","blessé","inconscient","chute","accident","SAMU","urgence médicale","secours","infarctus","évanouissement","RCP"]},
+
+{id:"urg05",cat:"🔴 Urgences & Sécurité",profils:["tous"],urgence:true,
+ q:"Personne / objet tombé sur les voies",
+ r:"BOUTON ROUGE IMMÉDIATEMENT (arrête automatiquement les rames).\nNE JAMAIS descendre sur les voies (risque vital : courant + tram).\nGarder les autres voyageurs à l'écart.\nDécrire précisément : station, côté des voies, ce qui est tombé.",
+ proto:"BOUTON ROUGE IMMÉDIAT → NE JAMAIS DESCENDRE SUR LES VOIES → PCC arrête les rames → attendre instructions",
+ urgence:true,tags:["voies","tombé sur les voies","rails","objet sur les voies","personne sur les voies","électrique","courant","urgence","bouton rouge"]},
+
+{id:"urg06",cat:"🔴 Urgences & Sécurité",profils:["tous"],urgence:true,
+ q:"Voyageur coincé dans les portes du tram",
+ r:"BOUTON ROUGE → le PCC arrête le tram.\nNe pas tenter de forcer les portes.\nRester en contact vocal avec le voyageur.\nLe PCC peut commander l'ouverture manuelle des portes depuis le poste de conduite.",
+ proto:"BOUTON ROUGE → PCC → arrêt tram → ouverture commandée → ne pas forcer les portes",
+ urgence:true,tags:["coincé","portes","bloqué dans les portes","coincé porte","urgence porte","blessé porte"]},
+
+{id:"urg07",cat:"🔴 Urgences & Sécurité",profils:["tous"],urgence:true,
+ q:"Voyageur bloqué dans le tram qui repart / tram immobilisé avec des voyageurs",
+ r:"BOUTON ROUGE → PCC intervient. Rassurer les voyageurs : ils ne sont pas en danger. Le PCC coordonne l'ouverture des portes ou l'évacuation. Ne pas sauter du tram en mouvement ou arrêté sur les voies.",
+ proto:"BOUTON ROUGE → PCC → rassurer les voyageurs → attendre instructions PCC → NE PAS sauter",
+ urgence:true,tags:["bloqué dans le tram","tram immobilisé","voyageur bloqué","porte fermée","emprisonné"]},
+
+{id:"urg08",cat:"🔴 Urgences & Sécurité",profils:["tous"],urgence:true,
+ q:"Dégradation / vandalisme en cours",
+ r:"BOUTON ROUGE si menace directe. Bouton BLEU pour signalement de vandalisme. Ne pas confronter les auteurs. Observer et décrire (signalement, description physique, direction de fuite).",
+ proto:"Bouton ROUGE (danger) ou BLEU (signalement) → PCC → description + direction de fuite → NE PAS confronter",
+ tags:["vandalisme","dégradation","tagger","casser","graffiti","sécurité"]},
+
+{id:"urg09",cat:"🔴 Urgences & Sécurité",profils:["tous"],urgence:true,
+ q:"Bagagerie / objet oublié dans le tram / sac abandonné vu dans le tram",
+ r:"Un sac apparemment oublié SANS PROPRIÉTAIRE APPARENT = traiter comme colis suspect.\nBOUTON ROUGE → PCC → ne pas toucher → éloigner les voyageurs. Si le propriétaire est visible et récupère le sac : signaler l'incident via bouton bleu.",
+ proto:"Sac sans propriétaire visible → BOUTON ROUGE → traiter comme suspect. Propriétaire présent → bouton bleu.",
+ urgence:true,tags:["sac abandonné","bagage","oublié dans tram","suspect","colis","objet"]},
+
+/* ── RÉGLEMENTATION & VIE À BORD ── */
+{id:"reg01",cat:"📋 Réglementation",profils:["tous"],urgence:false,
+ q:"Peut-on fumer / vapoter dans le tram ou sur les quais ?",
+ r:"Non. Il est strictement interdit de fumer ou de vapoter dans le tram ET sur les quais. C'est une infraction passible d'une amende. En cas de non-respect : signaler via bouton bleu.",
+ proto:null,tags:["fumer","cigarette","vapoter","vapote","tabac","e-cigarette","interdit fumer"]},
+
+{id:"reg02",cat:"📋 Réglementation",profils:["tous"],urgence:false,
+ q:"Peut-on manger / boire dans le tram ?",
+ r:"Les boissons fermées et la consommation discrète sont tolérées. Les repas complets, la nourriture à forte odeur et la consommation d'alcool sont fortement déconseillés et peuvent faire l'objet d'une demande d'interruption par le personnel.",
+ proto:null,tags:["manger","boire","repas","nourriture","alcool","tram","consommer"]},
+
+{id:"reg03",cat:"📋 Réglementation",profils:["tous"],urgence:false,
+ q:"Peut-on jouer de la musique / faire du bruit dans le tram ?",
+ r:"La musique sans casque (enceintes portables) est interdite et constitue un trouble au voyage. Le rappel à l'ordre est possible. En cas de nuisance persistante : bouton bleu pour signalement à un agent.",
+ proto:null,tags:["musique","bruit","enceinte","son","nuisance","trouble","casque"]},
+
+{id:"reg04",cat:"📋 Réglementation",profils:["tous"],urgence:false,
+ q:"Je veux déposer une réclamation / signaler un problème",
+ r:"Selon le type :\n• Incident/sécurité : bouton bleu → PCC\n• Amende : service client RATP Cap + formulaire IDFM en ligne\n• Problème matériel : signalement PCC via bouton bleu\n• Plainte générale : site iledefrance-mobilites.fr ou agence IDFM",
+ proto:null,tags:["réclamation","plainte","signalement","problème","avis","insatisfaction"]},
+
+/* ── ÉVÉNEMENTS EXCEPTIONNELS ── */
+{id:"ev01",cat:"⚡ Événements",profils:["tous"],urgence:false,
+ q:"Il y a un grand événement (concert, match PSG, fête nationale) — le tram sera-t-il bondé ?",
+ r:"Oui, lors d'événements au Camp des Loges (PSG) ou d'événements majeurs à Versailles (Grandes Eaux, spectacles), les rames peuvent être très chargées. Conseils :\n• Voiture 1, 2 ou 3 si voiture 4 saturée\n• Vérifier les renforts de fréquence via Qommute / IDFM\n• Prévoir 10-15 min supplémentaires",
+ proto:null,tags:["événement","concert","match","PSG","grandes eaux","versailles","fête","affluence","bondé"]},
+
+{id:"ev02",cat:"⚡ Événements",profils:["tous"],urgence:false,
+ q:"Il fait très chaud (canicule) — la climatisation est-elle en panne ?",
+ r:"Les rames T13 (Citadis Dualis) sont climatisées. En cas de panne de clim : signaler via bouton bleu. Si malaise lié à la chaleur : procédure malaise (bouton rouge). Pour la canicule : consignes disponibles via l'application IDFM.",
+ proto:"Panne clim → bouton BLEU → PCC. Malaise voyageur → bouton ROUGE.",
+ tags:["chaleur","canicule","climatisation","chaud","clim","air conditionné","canicule"]},
+
+{id:"ev03",cat:"⚡ Événements",profils:["tous"],urgence:false,
+ q:"Il neige / il y a du verglas — le tram circule-t-il ?",
+ r:"En cas de conditions météo sévères, le T13 adapte son service (vitesse réduite). Consultez Qommute ou l'app IDFM pour l'état du service en temps réel. En cas d'interruption : bus de substitution.",
+ proto:"Qommute → état du service par conditions météo → communiquer à l'usager",
+ tags:["neige","verglas","tempête","météo","conditions météo","glace","circulation perturbée"]},
+
+{id:"ev04",cat:"⚡ Événements",profils:["touriste"],urgence:false,
+ q:"Comment se rendre au Marathon de Paris / à un grand événement parisien ?",
+ r:"Pour les grands événements à Paris : RER A depuis Saint-Germain-en-Laye (direction Paris) ou RER C depuis Saint-Cyr. Consultez l'app IDFM pour les restrictions d'accès et fermetures de stations liées à l'événement.",
+ proto:null,tags:["marathon","événement paris","manifestation","concert paris","Stade de France","Roland Garros","Jeux olympiques"]},
+
+];
+
+/* ═══════════ HORAIRES CONDENSÉS ═══════════ */
+const HORAIRES_LIGNES=[
+  {l:"T13",c:"#10b981",st:"Saint-Germain↔Saint-Cyr",svcs:[{t:"LV",p:"6h00",d:"~23h40",fhp:"10 min",fhc:"20 min"},{t:"Sam",p:"5h59",d:"~23h40",fhp:"15 min",fhc:"20 min"},{t:"Dim/JF",p:"6h00",d:"~23h40",fhp:"20 min",fhc:"30 min"}],note:"Ticket Bus-Tram requis depuis nov. 2025"},
+  {l:"RER A",c:"#e1251b",st:"Saint-Germain-en-Laye",svcs:[{t:"LV",p:"5h05",d:"0h17",fhp:"4-6 min",fhc:"10-12 min"},{t:"Sam",p:"5h20",d:"0h17",fhp:"6-8 min",fhc:"12 min"},{t:"Dim/JF",p:"5h30",d:"0h17",fhp:"8-10 min",fhc:"15 min"}],note:"Noctilien N153 : 0h30-5h30 vers Paris Saint-Lazare"},
+  {l:"RER C",c:"#f3a93b",st:"Saint-Cyr",svcs:[{t:"LV",p:"5h30",d:"23h45",fhp:"8-10 min",fhc:"15-20 min"},{t:"Sam",p:"5h45",d:"23h45",fhp:"10-12 min",fhc:"20 min"},{t:"Dim/JF",p:"6h00",d:"23h30",fhp:"15-20 min",fhc:"20-30 min"}],note:"Vérifier mission (SARA/CAVA pour Versailles-RG)"},
+  {l:"Transilien L",c:"#6e4599",st:"Saint-Nom-la-Bretèche",svcs:[{t:"LV",p:"5h48",d:"23h18",fhp:"15-20 min",fhc:"30 min"},{t:"Sam",p:"6h18",d:"23h18",fhp:"20-30 min",fhc:"30 min"},{t:"Dim/JF",p:"7h18",d:"22h48",fhp:"30 min",fhc:"60 min"}],note:"⚠️ Très réduit le dimanche (1/heure)"},
+  {l:"Transilien N",c:"#007b5e",st:"Saint-Cyr",svcs:[{t:"LV",p:"5h50",d:"23h20",fhp:"20-30 min",fhc:"30-60 min"},{t:"Sam",p:"6h20",d:"23h20",fhp:"30 min",fhc:"60 min"},{t:"Dim/JF",p:"7h20",d:"22h50",fhp:"30-60 min",fhc:"60 min"}],note:"Montparnasse (~30min), Rambouillet (~25min), Chartres"},
+  {l:"Transilien U",c:"#e05206",st:"Saint-Cyr",svcs:[{t:"LV",p:"6h05",d:"22h35",fhp:"30 min",fhc:"30 min"},{t:"Sam",p:"6h35",d:"22h35",fhp:"30 min",fhc:"30 min"},{t:"Dim/JF",p:"8h35",d:"21h35",fhp:"60 min",fhc:"60 min"}],note:"La Défense (~30min), Saint-Cloud (~20min)"},
+];
+
+/* ═══════════ IV TR ═══════════ */
+const SCENARIOS_IVTR=[
+  {id:"s1",l:"🚫 Arrêt total",c:"#ef4444",alts:["RER A (Saint-Germain)","RER C + Transilien N/U (Saint-Cyr)","Transilien L (Saint-Nom)","Bus 170/172 (corridor central)"],proto:["Confirmer durée avec PCC","Activer bus substitution","Orienter PMR via bouton bleu","Informer les usagers sur alternatives"]},
+  {id:"s2",l:"⚠️ Interruption partielle",c:"#f59e0b",alts:["Bus de substitution entre les 2 derniers arrêts en service","Transl. L si section côté Saint-Nom coupée","RER C si section côté Saint-Cyr coupée"],proto:["Demander PCC : quelle section ? Quelle durée ?","Communiquer : 'T13 circule de X à Y uniquement'","Bus substitution entre Y et Z"]},
+  {id:"s3",l:"🐢 Retard important",c:"#f59e0b",alts:["Attendre si retard < 15 min","Alternative si retard > 20 min selon station"],proto:["Consulter Qommute pour origine du retard","Communiquer délai estimé","Proposer alternative si > 20 min"]},
+  {id:"s4",l:"🔧 Panne de rame",c:"#f59e0b",alts:["Trams sur section non bloquée","Bus substitution si durée > 30 min"],proto:["PCC → ne pas faire descendre seul","Informer : 'rame immobilisée en station X — intervention en cours'"]},
+  {id:"s5",l:"🚧 Incident sur voies",c:"#ef4444",alts:["Interruption immédiate — bus substitution"],proto:["BOUTON ROUGE si personne sur les voies","Périmètre de sécurité","Attendre aval PCC pour reprise"]},
+  {id:"s6",l:"📋 Travaux programmés",c:"#60a5fa",alts:["Plan de substitution communiqué par Qommute J-7"],proto:["Vérifier Qommute J-7 pour plan exact","Préparer affiches de déviation","Brief équipe sur horaires bus substitution"]},
+];
+
+/* ═══════════ UTILITAIRES ═══════════ */
+const norm=s=>s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+
+const CATS=[...new Set(SCENARIOS.map(s=>s.cat))];
+const URGENCES=SCENARIOS.filter(s=>s.urgence);
+const cat_emoji={
+  "⏱ Horaires & Trafic":"#60a5fa",
+  "🎫 Billettique":"#34d399",
+  "🔄 Itinéraires":"#10b981",
+  "♿ Accessibilité":"#a78bfa",
+  "🐾 Animaux":"#fbbf24",
+  "🚲 Vélos & EDP":"#86efac",
+  "🎒 Objets trouvés":"#fb923c",
+  "🧳 Bagages":"#94a3b8",
+  "🔋 Recharge & Équipements":"#67e8f9",
+  "🌍 Langues":"#c4b5fd",
+  "🧑 Situations particulières":"#fdba74",
+  "🔴 Urgences & Sécurité":"#ef4444",
+  "📋 Réglementation":"#818cf8",
+  "⚡ Événements":"#f59e0b",
+};
+const cc=c=>cat_emoji[c]||"#8ba4c0";
+
+/* ═══════════ COMPOSANTS ═══════════ */
+function STit({children}){return <div style={{fontSize:"10px",fontWeight:700,color:"#10b981",letterSpacing:"1px",textTransform:"uppercase",marginBottom:"9px",paddingBottom:"5px",borderBottom:"1px solid #1a2d48"}}>{children}</div>;}
+function Btn({c="#10b981",onClick,children,full,disabled,small,style={}}){return <button onClick={onClick} disabled={disabled} style={{background:c,border:"none",borderRadius:"7px",color:"#fff",padding:small?"5px 9px":"8px 13px",fontSize:small?"10px":"11px",fontWeight:700,width:full?"100%":"auto",opacity:disabled?.45:1,transition:"opacity .15s",...style}}>{children}</button>;}
+
+function ScCard({sc,open,onToggle}){
+  const c=cc(sc.cat);
+  return <div className={open?"":""}  style={{background:sc.urgence?"#160505":"#112030",border:`1px solid ${sc.urgence?"#ef444444":"#1a2d48"}`,borderLeft:`3px solid ${c}`,borderRadius:"8px",overflow:"hidden",marginBottom:"6px"}}>
+    <div onClick={onToggle} style={{padding:"9px 12px",cursor:"pointer",display:"flex",justifyContent:"space-between",gap:"8px",alignItems:"flex-start"}}>
+      <div style={{flex:1}}>
+        <div style={{display:"flex",gap:"6px",alignItems:"center",marginBottom:"3px",flexWrap:"wrap"}}>
+          <span style={{background:c+"25",color:c,padding:"1px 6px",borderRadius:"8px",fontSize:"9px",fontWeight:700}}>{sc.cat}</span>
+          {sc.urgence&&<span style={{background:"#ef444422",color:"#ef4444",padding:"1px 6px",borderRadius:"8px",fontSize:"9px",fontWeight:700}}>🔴 URGENCE</span>}
+        </div>
+        <div style={{fontSize:"12px",fontWeight:600,color:"#e2e8f0"}}>{sc.q}</div>
+      </div>
+      <span style={{color:"#3d5c7a",fontSize:"12px",flexShrink:0,marginTop:"2px"}}>{open?"▲":"▼"}</span>
+    </div>
+    {open&&<div className="fade" style={{borderTop:"1px solid #1a2d48",padding:"10px 12px",background:"#0c1926"}}>
+      <div style={{fontSize:"12px",color:"#94a3b8",lineHeight:"1.85",whiteSpace:"pre-line",marginBottom:"8px"}}>{sc.r}</div>
+      {sc.proto&&<div style={{background:"#162035",borderLeft:"3px solid #10b981",borderRadius:"0 6px 6px 0",padding:"7px 10px",marginBottom:"7px"}}>
+        <div style={{fontSize:"9px",fontWeight:700,color:"#10b981",marginBottom:"4px",textTransform:"uppercase",letterSpacing:".5px"}}>⚙️ Protocole manager</div>
+        <div style={{fontSize:"11px",color:"#64748b"}}>{sc.proto}</div>
+      </div>}
+    </div>}
+  </div>;
+}
+
+/* ═══════════ IV TR PANEL ═══════════ */
+function IVTRPanel(){
+  const [trafic,setTrafic]=useState(null);
+  const [loading,setLoading]=useState(false);
+  const [ts,setTs]=useState(null);
+  const [activeSc,setActiveSc]=useState(null);
+  const [scenario,setScenario]=useState("");
+  const [dep,setDep]=useState(""); const [arr,setArr]=useState("");
+  const [duree,setDuree]=useState(""); const [cause,setCause]=useState("");
+  const [msg,setMsg]=useState(""); const [aiLoad,setAiLoad]=useState(false);
+
+  const STATIONS_L=["Saint-Germain-en-Laye","Camp des Loges","Lisière Pereire","Fourqueux - Bel Air","Mareil-Marly","L'Étang - Les Sablons","Saint-Nom-la-Bretèche - Forêt de Marly","Noisy-le-Roi","Bailly","Allée Royale","Les Portes de Saint-Cyr","Saint-Cyr"];
+
+  const fetchT=useCallback(async()=>{
+    setLoading(true);
+    try{
+      const r=await fetch("https://api-ratp.pierre-grimaud.fr/v4/traffic/tramways/13",{signal:AbortSignal.timeout(6000)});
+      if(!r.ok)throw new Error();
+      const d=await r.json();
+      const tw=d?.result?.tramways||[];
+      setTrafic(tw.find(t=>t.line==="13")||tw[0]||{slug:"inconnu",title:"Inconnu",message:"Données non disponibles."});
+      setTs(new Date());
+    }catch{setTrafic({slug:"erreur",title:"API non disponible",message:"Consulter Qommute directement ou bonjour-ratp.fr pour l'état du trafic T13."});}
+    finally{setLoading(false);}
+  },[]);
+
+  useEffect(()=>{fetchT();},[]);
+
+  const genMsg=async()=>{
+    if(!scenario)return;
+    setAiLoad(true);setMsg("");
+    const sc=SCENARIOS_IVTR.find(s=>s.id===scenario);
+    const alts=sc?.alts?.join(", ")||"alternatives disponibles";
+    const p=`Tu es manager de la ligne T13 (tramway Saint-Germain-en-Laye↔Saint-Cyr, RATP Cap).
+Rédige un message vocal court (3-4 phrases max) à lire à un usager depuis la borne d'appel.
+Perturbation: ${sc?.l||scenario}. Section: ${dep||"toute la ligne"}${arr?" → "+arr:""}. Durée: ${duree||"inconnue"}. Cause: ${cause||"non précisée"}.
+Alternatives disponibles: ${alts}.
+Le message doit être: rassurant, direct, professionnel. Citer l'alternative principale. Indiquer quand les infos seront mises à jour.
+Répondre UNIQUEMENT avec le message, sans titre ni introduction.`;
+    try{
+      const res=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:"claude-sonnet-4-20250514",max_tokens:300,messages:[{role:"user",content:p}]})});
+      const data=await res.json();
+      setMsg(data?.content?.find(c=>c.type==="text")?.text||"Impossible de générer le message.");
+    }catch{setMsg("Erreur de génération. Vérifier la connexion réseau.");}
+    finally{setAiLoad(false);}
+  };
+
+  const sc=trafic?.slug;
+  const scColor=sc==="normal"?"#22c55e":sc==="erreur"?"#64748b":"#ef4444";
+  const scBg=sc==="normal"?"#052e12":sc==="erreur"?"#111827":"#2d0a0a";
+
+  return <div>
+    <STit>⚡ État temps réel T13 — API RATP</STit>
+    <div style={{background:scBg,border:`2px solid ${scColor}`,borderRadius:"9px",padding:"11px 13px",marginBottom:"14px"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:"8px",flexWrap:"wrap"}}>
+        <div style={{flex:1}}>
+          <div style={{display:"flex",gap:"7px",alignItems:"center",marginBottom:"5px"}}>
+            <div className={loading?"pulse":""} style={{width:11,height:11,borderRadius:"50%",background:scColor,flexShrink:0}}/>
+            <span style={{fontSize:"13px",fontWeight:800,color:scColor}}>{loading?"Actualisation…":trafic?.title||"—"}</span>
+          </div>
+          <div style={{fontSize:"11px",color:"#94a3b8",lineHeight:"1.6"}}>{trafic?.message||"Chargement…"}</div>
+          {ts&&<div style={{fontSize:"9px",color:"#3d5c7a",marginTop:"5px"}}>Actualisé {ts.toLocaleTimeString("fr-FR")}</div>}
+        </div>
+        <button onClick={fetchT} disabled={loading} style={{background:"#1a2d48",border:"1px solid #2a4060",borderRadius:"6px",color:"#94a3b8",padding:"6px 10px",fontSize:"11px"}}>
+          {loading?<span className="spin">↻</span>:"↻"}
+        </button>
+      </div>
+    </div>
+
+    <STit>🔗 Sources IV TR & accès rapides</STit>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(165px,1fr))",gap:"7px",marginBottom:"14px"}}>
+      {[["📡 Qommute IV TR","Outil interne RATP Cap","#10b981","https://qommute.com","Accès réseau interne RATP Cap"],
+        ["🚊 Trafic T13 IDFM","Perturbations officielles","#6e4599","https://www.transilien.com/fr/page-lignes/tramway-t13",null],
+        ["📱 Bonjour RATP","Info trafic toutes lignes","#e1251b","https://www.bonjour-ratp.fr/info-trafic/",null],
+        ["⚠️ Travaux Île-de-France","Calendrier temps réel","#f59e0b","https://www.bonjour-ratp.fr/actualites/articles/iv-travaux-en-cours-et-a-venir/",null],
+        ["🗺 Vianavigo","Réseau complet IDF","#3b82f6","https://me-deplacer.iledefrance-mobilites.fr/",null],
+        ["🎒 Objets trouvés","Portail IDFM","#fb923c","https://objets-trouves.iledefrance-mobilites.fr",null],
+      ].map(([l,s,c,u,note],i)=><div key={i} onClick={()=>{if(!note)window.open(u,"_blank");}} style={{background:"#112030",border:`1px solid ${c}33`,borderRadius:"8px",padding:"9px 11px",cursor:note?"default":"pointer"}}>
+        <div style={{fontSize:"11px",fontWeight:700,color:c}}>{l}</div>
+        <div style={{fontSize:"10px",color:"#64748b",marginTop:"2px"}}>{s}</div>
+        {note&&<div style={{fontSize:"9px",color:"#3d5c7a",marginTop:"2px"}}>⚠️ {note}</div>}
+      </div>)}
+    </div>
+
+    <STit>📋 Protocole Qommute — 6 étapes</STit>
+    <div style={{display:"grid",gap:"6px",marginBottom:"14px"}}>
+      {[["1","Identifier","Qommute → T13 → IV TR en cours. Nature : perturbation / travaux / incident technique / incident voyageur ?","#60a5fa"],
+        ["2","Localiser","Section affectée (de quelle station à quelle station ?). Identifier les terminus de substitution.","#60a5fa"],
+        ["3","Alternatives","Qommute → Plan de substitution. Bus de remplacement actif ? Numéros + point de départ ?","#f59e0b"],
+        ["4","Durée","Heure de reprise estimée sur Qommute ? Si inconnue : communiquer 'mise à jour dans X minutes'.","#f59e0b"],
+        ["5","Communiquer","Utiliser l'assistant IA ci-dessous. Adapter selon profil (PMR, âgé, pressé, touriste).","#10b981"],
+        ["6","Clôturer","Qommute → Lever d'alerte. Confirmer reprise à l'usager si en ligne. Consigner dans le rapport.","#10b981"],
+      ].map(([n,t,d,c])=><div style={{display:"flex",gap:"9px",background:"#112030",borderRadius:"7px",padding:"8px 10px",borderLeft:`2px solid ${c}`}}>
+        <div style={{background:c+"22",border:`1px solid ${c}`,color:c,borderRadius:"50%",width:20,height:20,display:"flex",alignItems:"center",justifyContent:"center",fontSize:"9px",fontWeight:800,flexShrink:0}}>{n}</div>
+        <div><div style={{fontSize:"11px",fontWeight:700,color:"#e2e8f0"}}>{t}</div><div style={{fontSize:"10px",color:"#64748b",marginTop:"2px"}}>{d}</div></div>
+      </div>)}
+    </div>
+
+    <STit>🎯 Scénarios & itinéraires alternatifs</STit>
+    <div style={{display:"grid",gap:"6px",marginBottom:"14px"}}>
+      {SCENARIOS_IVTR.map(sc=><div key={sc.id} style={{background:"#112030",borderRadius:"8px",overflow:"hidden",border:"1px solid #1a2d48"}}>
+        <div onClick={()=>setActiveSc(activeSc===sc.id?null:sc.id)} style={{padding:"9px 12px",cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          <span style={{fontSize:"12px",fontWeight:700,color:sc.c}}>{sc.l}</span>
+          <span style={{color:"#3d5c7a",fontSize:"11px"}}>{activeSc===sc.id?"▲":"▼"}</span>
+        </div>
+        {activeSc===sc.id&&<div className="fade" style={{borderTop:"1px solid #1a2d48",padding:"9px 12px",background:"#0c1926"}}>
+          <div style={{fontSize:"9px",fontWeight:700,color:"#60a5fa",marginBottom:"5px",textTransform:"uppercase"}}>Itinéraires alternatifs</div>
+          {sc.alts.map((a,i)=><div key={i} style={{fontSize:"11px",color:"#94a3b8",padding:"3px 0",borderBottom:"1px solid #1a2d4844"}}>→ {a}</div>)}
+          <div style={{fontSize:"9px",fontWeight:700,color:"#10b981",marginTop:"8px",marginBottom:"5px",textTransform:"uppercase"}}>Protocole</div>
+          {sc.proto.map((p,i)=><div key={i} style={{fontSize:"11px",color:"#94a3b8",padding:"2px 0",display:"flex",gap:"5px"}}><span style={{color:sc.c}}>{i+1}.</span>{p}</div>)}
+          <div style={{marginTop:"8px"}}>
+            <Btn small onClick={()=>{setScenario(sc.id);document.getElementById("ai-form")?.scrollIntoView({behavior:"smooth"});}} c={sc.c}>
+              Générer un message → Assistant IA
+            </Btn>
+          </div>
+        </div>}
+      </div>)}
+    </div>
+
+    <STit id="ai-form">🤖 Assistant IA — Générateur de message usager</STit>
+    <div style={{background:"#112030",borderRadius:"9px",padding:"12px",marginBottom:"10px"}}>
+      <div style={{display:"grid",gap:"7px"}}>
+        <div>
+          <div style={{fontSize:"10px",color:"#64748b",marginBottom:"3px"}}>Type de perturbation *</div>
+          <select value={scenario} onChange={e=>setScenario(e.target.value)}>
+            <option value="">— Sélectionner —</option>
+            {SCENARIOS_IVTR.map(s=><option key={s.id} value={s.id}>{s.l}</option>)}
+          </select>
+        </div>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"7px"}}>
+          <div>
+            <div style={{fontSize:"10px",color:"#64748b",marginBottom:"3px"}}>Station départ perturbation</div>
+            <select value={dep} onChange={e=>setDep(e.target.value)}>
+              <option value="">Toute la ligne</option>
+              {["Saint-Germain-en-Laye","Camp des Loges","Lisière Pereire","Fourqueux - Bel Air","Mareil-Marly","L'Étang - Les Sablons","Saint-Nom-la-Bretèche","Noisy-le-Roi","Bailly","Allée Royale","Les Portes de Saint-Cyr","Saint-Cyr"].map(s=><option key={s}>{s}</option>)}
+            </select>
+          </div>
+          <div>
+            <div style={{fontSize:"10px",color:"#64748b",marginBottom:"3px"}}>Station fin perturbation</div>
+            <select value={arr} onChange={e=>setArr(e.target.value)}>
+              <option value="">—</option>
+              {["Saint-Germain-en-Laye","Camp des Loges","Lisière Pereire","Fourqueux - Bel Air","Mareil-Marly","L'Étang - Les Sablons","Saint-Nom-la-Bretèche","Noisy-le-Roi","Bailly","Allée Royale","Les Portes de Saint-Cyr","Saint-Cyr"].map(s=><option key={s}>{s}</option>)}
+            </select>
+          </div>
+        </div>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"7px"}}>
+          <div>
+            <div style={{fontSize:"10px",color:"#64748b",marginBottom:"3px"}}>Durée estimée</div>
+            <select value={duree} onChange={e=>setDuree(e.target.value)}>
+              <option value="">Inconnue</option>
+              <option>5-10 minutes</option><option>10-20 minutes</option><option>20-30 minutes</option>
+              <option>30-60 minutes</option><option>Plus d'1 heure</option><option>Durée de la nuit</option>
+            </select>
+          </div>
+          <div>
+            <div style={{fontSize:"10px",color:"#64748b",marginBottom:"3px"}}>Cause</div>
+            <select value={cause} onChange={e=>setCause(e.target.value)}>
+              <option value="">Non précisée</option>
+              <option>Incident technique</option><option>Voyageur sur les voies</option>
+              <option>Colis suspect</option><option>Incident de sécurité</option>
+              <option>Travaux programmés</option><option>Conditions météo</option>
+              <option>Panne d'infrastructure</option><option>Obstruction voies</option>
+              <option>Malaise voyageur</option>
+            </select>
+          </div>
+        </div>
+        <Btn onClick={genMsg} disabled={!scenario||aiLoad} full>
+          {aiLoad?<span>⏳ Génération en cours…</span>:"✨ Générer le message usager"}
+        </Btn>
+      </div>
+    </div>
+    {msg&&<div className="fade" style={{background:"#071a0e",border:"2px solid #10b981",borderRadius:"9px",padding:"12px 14px",marginBottom:"10px"}}>
+      <div style={{fontSize:"9px",fontWeight:700,color:"#10b981",marginBottom:"7px",textTransform:"uppercase",letterSpacing:".5px"}}>📢 Message à lire à l'usager</div>
+      <div style={{fontSize:"13px",color:"#e2e8f0",lineHeight:"1.85",fontStyle:"italic"}}>{msg}</div>
+      <div style={{display:"flex",gap:"7px",marginTop:"9px"}}>
+        <Btn small onClick={()=>navigator.clipboard?.writeText(msg)} c="#1a2d48" style={{border:"1px solid #2a4060",color:"#94a3b8"}}>📋 Copier</Btn>
+        <Btn small onClick={()=>setMsg("")} c="#1a2d48" style={{border:"1px solid #2a4060",color:"#94a3b8"}}>✕ Effacer</Btn>
+      </div>
+    </div>}
+
+    <STit>📞 Contacts opérationnels T13</STit>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(190px,1fr))",gap:"6px"}}>
+      {[["PCC T13","Bouton bleu/rouge en station","#7c3aed"],["Service client RATP Cap","À compléter — numéro interne","#10b981"],["IDFM info trafic","34 26 (gratuit + appel)","#60a5fa"],["SNCF infos gares","36 35","#6e4599"],["Objets trouvés IDFM","objets-trouves.iledefrance-mobilites.fr","#fb923c"],["SAMU","15","#ef4444"],["Police / Gendarmerie","17","#ef4444"],["Pompiers","18","#ef4444"],["Numéro d'urgence européen","112","#ef4444"]].map((c,i)=><div key={i} style={{background:"#112030",borderLeft:`2px solid ${c[2]}`,borderRadius:"6px",padding:"7px 9px"}}>
+        <div style={{fontSize:"10px",fontWeight:700,color:c[2]}}>{c[0]}</div>
+        <div style={{fontSize:"11px",color:"#e2e8f0",marginTop:"2px"}}>{c[1]}</div>
+      </div>)}
+    </div>
+  </div>;
+}
+
+/* ═══════════ APP PRINCIPALE ═══════════ */
+function App(){
+  const [q,setQ]=useState("");
+  const [tab,setTab]=useState("scenarios");
+  const [cat,setCat]=useState("Tous");
+  const [openS,setOpenS]=useState(null);
+  const [openR,setOpenR]=useState(null);
+  const [netSel,setNetSel]=useState("T13");
+  const [showUrgOnly,setShowUrgOnly]=useState(false);
+
+  const searchRes=useMemo(()=>{
+    if(q.trim().length<2)return[];
+    const sq=norm(q);
+    return SCENARIOS.filter(s=>norm(s.q).includes(sq)||norm(s.r).includes(sq)||(s.proto&&norm(s.proto).includes(sq))||s.tags.some(t=>norm(t).includes(sq)));
+  },[q]);
+
+  const filtScenarios=useMemo(()=>{
+    let s=SCENARIOS;
+    if(showUrgOnly)s=s.filter(x=>x.urgence);
+    if(cat!=="Tous")s=s.filter(x=>x.cat===cat);
+    return s;
+  },[cat,showUrgOnly]);
+
+  const TABS=[["scenarios","📚 Tous les scénarios"],["ivtr","⚡ IV TR / Qommute"],["horaires","🚊 Horaires"],["urgences","🔴 Urgences"]];
+
+  const TAGS_Q=[["versailles","🏰"],["paris","🏙"],["aéroport","✈️"],["pmr","♿"],["vélo","🚲"],["urgence","🔴"],["navigo","🎫"],["disneyland","🎡"],["billet","🎟"],["animal","🐾"],["enfant","👶"],["nuit","🌙"],["perturbation","⚠️"],["anglais","🌍"]];
+
+  const ligneActif=HORAIRES_LIGNES.find(l=>l.l===netSel);
+
+  return <div style={{fontFamily:"'Segoe UI',system-ui,sans-serif",background:"#0a1628",minHeight:"100vh",color:"#e2e8f0"}}>
+
+    {/* HEADER */}
+    <div style={{background:"#0d1f35",borderBottom:"2px solid #10b981",padding:"9px 14px",display:"flex",alignItems:"center",gap:"10px",flexWrap:"wrap",position:"sticky",top:0,zIndex:100}}>
+      <div style={{background:"#10b981",color:"#fff",fontWeight:900,fontSize:"13px",padding:"5px 12px",borderRadius:"5px",letterSpacing:"2px"}}>T13</div>
+      <div>
+        <div style={{fontSize:"14px",fontWeight:800,color:"#fff"}}>Mémento Manager Complet — RATP Cap</div>
+        <div style={{fontSize:"9px",color:"#3d5c7a",letterSpacing:".4px"}}>SAINT-GERMAIN-EN-LAYE ↔ SAINT-CYR · 12 STATIONS · ZONES 4-5 · {SCENARIOS.length} SCÉNARIOS COUVERTS</div>
+      </div>
+      <div style={{marginLeft:"auto",display:"flex",gap:"4px",flexWrap:"wrap"}}>
+        <div style={{background:"#ef444422",border:"1px solid #ef4444",color:"#fca5a5",padding:"3px 8px",borderRadius:"5px",fontSize:"9px",fontWeight:700}}>🔴 Urgence → Bouton rouge</div>
+        <div style={{background:"#7c3aed22",border:"1px solid #7c3aed",color:"#c4b5fd",padding:"3px 8px",borderRadius:"5px",fontSize:"9px",fontWeight:700}}>🔵 PMR → Bouton bleu</div>
+        <div style={{background:"#f59e0b22",border:"1px solid #f59e0b",color:"#f59e0b",padding:"3px 8px",borderRadius:"5px",fontSize:"9px",fontWeight:700}}>⚠️ Ticket Bus-Tram</div>
+      </div>
+    </div>
+
+    {/* SEARCH */}
+    <div style={{padding:"10px 14px 0",background:"#0d1f35",position:"sticky",top:"52px",zIndex:99}}>
+      <div style={{position:"relative"}}>
+        <span style={{position:"absolute",left:"11px",top:"50%",transform:"translateY(-50%)",fontSize:"14px",opacity:.4}}>🔍</span>
+        <input value={q} onChange={e=>{setQ(e.target.value);if(e.target.value.length>1)setTab("scenarios");}}
+          placeholder={`Rechercher parmi ${SCENARIOS.length} scénarios… versailles · PMR · amende · chien · nuit · grève · canicule · ivre…`}
+          style={{borderColor:q.length>1?"#10b981":"#2a4060"}}/>
+        {q&&<button onClick={()=>setQ("")} style={{position:"absolute",right:"10px",top:"50%",transform:"translateY(-50%)",background:"none",border:"none",color:"#3d5c7a",fontSize:"15px"}}>×</button>}
+      </div>
+      <div style={{display:"flex",gap:"4px",flexWrap:"wrap",marginTop:"7px",paddingBottom:"9px"}}>
+        {TAGS_Q.map(([t,e])=><button key={t} onClick={()=>{setQ(t);setTab("scenarios");}} style={{padding:"3px 8px",background:norm(q)===norm(t)?"#10b98122":"#162035",border:`1px solid ${norm(q)===norm(t)?"#10b981":"#2a4060"}`,borderRadius:"20px",color:norm(q)===norm(t)?"#10b981":"#3d5c7a",fontSize:"10px"}}>{e} {t}</button>)}
+      </div>
+    </div>
+
+    {/* TABS */}
+    <div style={{display:"flex",gap:"3px",padding:"7px 14px",background:"#0d1f35",borderBottom:"1px solid #1a2d48",overflowX:"auto",position:"sticky",top:"118px",zIndex:98}}>
+      {TABS.map(([id,label])=><button key={id} onClick={()=>setTab(id)} style={{padding:"6px 10px",background:tab===id?(id==="ivtr"?"#f59e0b33":id==="urgences"?"#ef444433":"#10b98133"):"#162035",border:`2px solid ${tab===id?(id==="ivtr"?"#f59e0b":id==="urgences"?"#ef4444":"#10b981"):"#2a4060"}`,borderRadius:"7px",color:tab===id?"#fff":"#3d5c7a",fontSize:"10px",fontWeight:tab===id?800:400,whiteSpace:"nowrap"}}>
+        {label}{id==="scenarios"&&q.length>1&&<span style={{marginLeft:"4px",background:"#f59e0b",color:"#000",borderRadius:"10px",padding:"1px 5px",fontSize:"9px",fontWeight:700}}>{searchRes.length}</span>}
+      </button>)}
+    </div>
+
+    <div style={{padding:"12px 14px",maxWidth:"980px",margin:"0 auto"}}>
+
+      {/* ─ SCÉNARIOS ─ */}
+      {tab==="scenarios"&&<div>
+        {q.length>1
+          ? <div>
+              <div style={{fontSize:"11px",color:"#3d5c7a",marginBottom:"10px"}}>{searchRes.length} résultat{searchRes.length>1?"s":""} pour «{q}»</div>
+              {searchRes.length===0
+                ?<div style={{textAlign:"center",padding:"40px",color:"#3d5c7a"}}><div style={{fontSize:"30px"}}>🔎</div><div style={{marginTop:"8px"}}>Aucun résultat — essayez un terme différent</div></div>
+                :searchRes.map(s=><ScCard key={s.id} sc={s} open={openS===s.id} onToggle={()=>setOpenS(openS===s.id?null:s.id)}/>)
+              }
+            </div>
+          : <div>
+              {/* Filtres */}
+              <div style={{display:"flex",gap:"4px",flexWrap:"wrap",marginBottom:"11px",alignItems:"center"}}>
+                <button onClick={()=>setShowUrgOnly(!showUrgOnly)} style={{padding:"4px 9px",background:showUrgOnly?"#ef444433":"#162035",border:`1px solid ${showUrgOnly?"#ef4444":"#2a4060"}`,borderRadius:"20px",color:showUrgOnly?"#ef4444":"#3d5c7a",fontSize:"10px",fontWeight:showUrgOnly?700:400}}>🔴 Urgences seulement</button>
+                <button onClick={()=>setCat("Tous")} style={{padding:"4px 9px",background:cat==="Tous"?"#10b98133":"#162035",border:`1px solid ${cat==="Tous"?"#10b981":"#2a4060"}`,borderRadius:"20px",color:cat==="Tous"?"#10b981":"#3d5c7a",fontSize:"10px"}}>Tous ({SCENARIOS.length})</button>
+                {CATS.map(c=><button key={c} onClick={()=>setCat(c)} style={{padding:"4px 9px",background:cat===c?cc(c)+"33":"#162035",border:`1px solid ${cat===c?cc(c):"#2a4060"}`,borderRadius:"20px",color:cat===c?cc(c):"#3d5c7a",fontSize:"10px",whiteSpace:"nowrap"}}>
+                  {c.split(" ")[0]} {c.split(" ").slice(1).join(" ")} ({SCENARIOS.filter(s=>s.cat===c).length})
+                </button>)}
+              </div>
+              <div style={{fontSize:"10px",color:"#3d5c7a",marginBottom:"8px"}}>{filtScenarios.length} scénario{filtScenarios.length>1?"s":""}</div>
+              {filtScenarios.map(s=><ScCard key={s.id} sc={s} open={openS===s.id} onToggle={()=>setOpenS(openS===s.id?null:s.id)}/>)}
+            </div>
+        }
+      </div>}
+
+      {/* ─ IV TR ─ */}
+      {tab==="ivtr"&&<IVTRPanel/>}
+
+      {/* ─ HORAIRES ─ */}
+      {tab==="horaires"&&<div>
+        <STit>🚊 Horaires par ligne</STit>
+        <div style={{display:"flex",gap:"4px",flexWrap:"wrap",marginBottom:"12px"}}>
+          {HORAIRES_LIGNES.map(l=><button key={l.l} onClick={()=>setNetSel(l.l)} style={{padding:"6px 11px",background:netSel===l.l?l.c+"33":"#162035",border:`2px solid ${netSel===l.l?l.c:"#2a4060"}`,borderRadius:"7px",color:netSel===l.l?"#fff":"#3d5c7a",fontSize:"10px",fontWeight:700}}>
+            {l.l}<div style={{fontSize:"8px",fontWeight:400}}>{l.st.replace("Saint-","St-").substring(0,16)}</div>
+          </button>)}
+        </div>
+        {ligneActif&&<div>
+          <div style={{background:"#112030",borderRadius:"9px",padding:"10px 12px",marginBottom:"12px",borderLeft:`3px solid ${ligneActif.c}`}}>
+            <div style={{display:"flex",gap:"6px",alignItems:"center",marginBottom:"6px"}}>
+              <span style={{background:ligneActif.c,color:"#fff",fontWeight:800,fontSize:"12px",padding:"3px 10px",borderRadius:"5px"}}>{ligneActif.l}</span>
+              <span style={{fontSize:"12px",color:"#e2e8f0",fontWeight:600}}>{ligneActif.st}</span>
+            </div>
+            {ligneActif.note&&<div style={{fontSize:"10px",color:"#f59e0b",background:"#2d200533",padding:"5px 8px",borderRadius:"5px"}}>{ligneActif.note}</div>}
+          </div>
+          <div style={{overflowX:"auto"}}>
+            <table>
+              <thead><tr><th>Type de jour</th><th>Premier départ</th><th>Dernier départ</th><th>Fréq. HP</th><th>Fréq. HC</th></tr></thead>
+              <tbody>{ligneActif.svcs.map((s,i)=><tr key={i}>
+                <td style={{fontWeight:700,color:"#e2e8f0"}}>{s.t}</td>
+                <td style={{color:"#10b981",fontWeight:700}}>{s.p}</td>
+                <td style={{color:"#f59e0b",fontWeight:700}}>{s.d}</td>
+                <td>{s.fhp}</td><td>{s.fhc}</td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+        </div>}
+        <div style={{marginTop:"12px",background:"#162035",borderRadius:"7px",padding:"9px 11px",fontSize:"10px",color:"#64748b"}}>⚠️ Horaires indicatifs (sources IDFM/Moovit 2025). Consulter l'app IDFM pour les horaires à la minute.</div>
+      </div>}
+
+      {/* ─ URGENCES ─ */}
+      {tab==="urgences"&&<div>
+        <div style={{background:"#160505",border:"2px solid #ef4444",borderRadius:"9px",padding:"12px 14px",marginBottom:"14px"}}>
+          <div style={{fontSize:"13px",fontWeight:800,color:"#fca5a5",marginBottom:"8px"}}>🔴 RÉFLEXES D'URGENCE — À MÉMORISER</div>
+          {[["BOUTON ROUGE","→ Agression · colis suspect · incendie · objet/personne sur voies · malaise grave · enfant seul","#ef4444"],
+            ["BOUTON BLEU","→ PMR bloqué · ascenseur en panne · besoin d'assistance · équipement défaillant","#7c3aed"],
+            ["RÈGLE D'OR","→ Ne JAMAIS gérer seul une urgence · Toujours escalader PCC · Rester en ligne · Ne pas intervenir physiquement","#f59e0b"],
+            ["VOIES","→ Ne JAMAIS descendre sur les voies · Courant + tram = DANGER VITAL · Appuyer bouton rouge","#ef4444"],
+          ].map(([t,d,c])=><div key={t} style={{display:"flex",gap:"8px",alignItems:"flex-start",marginBottom:"5px"}}>
+            <span style={{background:c+"22",border:`1px solid ${c}`,color:c,padding:"2px 6px",borderRadius:"4px",fontSize:"9px",fontWeight:800,whiteSpace:"nowrap",flexShrink:0}}>{t}</span>
+            <span style={{fontSize:"11px",color:"#fca5a5"}}>{d}</span>
+          </div>)}
+        </div>
+        <STit>Scénarios d'urgence détaillés ({URGENCES.length})</STit>
+        {URGENCES.map(s=><ScCard key={s.id} sc={s} open={openR===s.id} onToggle={()=>setOpenR(openR===s.id?null:s.id)}/>)}
+        <div style={{marginTop:"14px",background:"#162035",borderRadius:"9px",padding:"12px"}}>
+          <STit>🔢 Numéros d'urgence</STit>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(140px,1fr))",gap:"6px"}}>
+            {[["15","SAMU","#ef4444"],["17","Police","#ef4444"],["18","Pompiers","#ef4444"],["112","Urgences EU","#ef4444"],["114","Personnes sourdes","#a78bfa"],["116 117","Médecin de garde","#f59e0b"],["3114","Crise suicidaire","#7c3aed"]].map(([n,l,c])=><div style={{background:"#112030",borderLeft:`2px solid ${c}`,borderRadius:"6px",padding:"7px 9px"}}>
+              <div style={{fontSize:"16px",fontWeight:800,color:c}}>{n}</div>
+              <div style={{fontSize:"10px",color:"#64748b"}}>{l}</div>
+            </div>)}
+          </div>
+        </div>
+      </div>}
+
+    </div>
+  </div>;
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
